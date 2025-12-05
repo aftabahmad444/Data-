@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DataDrive — Admin</title>
+  <link rel="stylesheet" href="style.css" />
+<!-- Firebase SDKs (compat versions) -->
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-storage-compat.js"></script>
+
+<!-- Firebase Config -->
+<script src="firebase-config-example.js"></script>
+
+<!-- Your App JS -->
+<script src="app.js"></script>
+
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Admin Panel</h1>
+      <div id="admin-user-area"></div>
+    </header>
+
+    <main>
+      <section class="card">
+        <div class="admin-auth">
+          <input id="admin-email" placeholder="Admin Email" />
+          <input id="admin-pass" placeholder="Admin Password" type="password" />
+          <button id="admin-login">Login as Admin</button>
+          <button id="admin-logout" class="hidden">Logout</button>
+        </div>
+      </section>
+
+      <section id="admin-dashboard" class="card hidden">
+        <h2>All Users</h2>
+        <div id="admin-users"></div>
+
+        <h2>All Files</h2>
+        <div id="admin-files"></div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Admin logic is small and included inline to keep single file.
+    const firebaseConfig = window.__FIREBASE_CONFIG__;
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    const storage = firebase.storage();
+
+    const adminEmail = document.getElementById('admin-email');
+    const adminPass = document.getElementById('admin-pass');
+    const adminLoginBtn = document.getElementById('admin-login');
+    const adminLogoutBtn = document.getElementById('admin-logout');
+    const adminDashboard = document.getElementById('admin-dashboard');
+    const adminUsersDiv = document.getElementById('admin-users');
+    const adminFilesDiv = document.getElementById('admin-files');
+
+    // Admin login uses normal auth; the user document must have role: 'admin'
+    adminLoginBtn.addEventListener('click', async () => {
+      try {
+        const u = await auth.signInWithEmailAndPassword(adminEmail.value, adminPass.value);
+        const uid = u.user.uid;
+        const doc = await db.collection('users').doc(uid).get();
+        if (!doc.exists || doc.data().role !== 'admin') {
+          alert('Not an admin account.');
+          auth.signOut();
+          return;
+        }
+        adminLogoutBtn.classList.remove('hidden');
+        adminLoginBtn.classList.add('hidden');
+        adminDashboard.classList.remove('hidden');
+        loadAdminData();
+      } catch (e) { alert(e.message); }
+    });
+
+    adminLogoutBtn.addEventListener('click', async () => {
+      await auth.signOut();
+      adminLogoutBtn.classList.add('hidden');
+      adminLoginBtn.classList.remove('hidden');
+      adminDashboard.classList.add('hidden');
+    });
+
+    async function loadAdminData(){
+      // Users
+      const usersSnap = await db.collection('users').orderBy('createdAt','desc').get();
+      adminUsersDiv.innerHTML = '';
+      usersSnap.forEach(d => {
+        const data = d.data();
+        adminUsersDiv.innerHTML += `<div class="admin-row">
+          <b>${data.name||'(no name)'} (${d.id})</b>
+          <div>Email: ${data.email}</div>
+          <div>Role: ${data.role||'user'}</div>
+          <div>Used: ${formatBytes(data.used_storage||0)} / ${formatBytes(data.total_storage||0)}</div>
+          <button onclick="deleteUser('${d.id}')">Delete User</button>
+        </div>`;
+      });
+
+      // Files
+      const filesSnap = await db.collection('files').orderBy('createdAt','desc').get();
+      adminFilesDiv.innerHTML = '';
+      filesSnap.forEach(f => {
+        const d = f.data();
+        adminFilesDiv.innerHTML += `<div class="admin-row">
+          <b>${d.originalName}</b>
+          <div>User: ${d.uid}</div>
+          <div>Size: ${formatBytes(d.size)}</div>
+          <div>Public: ${d.isPublic}</div>
+          <button onclick="deleteFile('${f.id}','${d.storagePath}')">Delete File</button>
+        </div>`;
+      });
+    }
+
+    window.deleteUser = async (uid) => {
+      if (!confirm('Delete user and their files?')) return;
+      // Delete user's files first (simplified)
+      const filesSnap = await db.collection('files').where('uid','==',uid).get();
+      for (const doc of filesSnap.docs){
+        const d = doc.data();
+        // delete from storage
+        if (d.storagePath) {
+          await storage.ref(d.storagePath).delete().catch(()=>{});
+        }
+        await doc.ref.delete();
+      }
+      await db.collection('users').doc(uid).delete();
+      loadAdminData();
+    };
+
+    window.deleteFile = async (fileId, storagePath) => {
+      if (!confirm('Delete file?')) return;
+      if (storagePath) await storage.ref(storagePath).delete().catch(()=>{});
+      await db.collection('files').doc(fileId).delete();
+      loadAdminData();
+    };
+
+    function formatBytes(bytes){
+      if (bytes===0) return '0 B';
+      const k = 1024;
+      const sizes = ['B','KB','MB','GB','TB'];
+      const i = Math.floor(Math.log(bytes)/Math.log(k));
+      return parseFloat((bytes / Math.pow(k,i)).toFixed(2)) + ' ' + sizes[i];
+    }
+  </script>
+</body>
+</html>
